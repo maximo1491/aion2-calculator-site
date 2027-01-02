@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Aion 2 Crafting Calculator — Server vs World Market</title>
+  <link rel="stylesheet" href="style.css?v=0d4532c511" />
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <h1>Aion 2 Crafting Calculator</h1>
+      <p class="sub">Your server's market vs. the world market: buy where it's cheapest, sell where it pays most.</p>
+    </div>
+    <div class="pickers">
+      <label>Region
+        <select id="region"></select>
+      </label>
+      <label>Faction
+        <select id="faction">
+          <option value="1">Elyos</option>
+          <option value="2">Asmodian</option>
+        </select>
+      </label>
+      <label>Server
+        <select id="server"></select>
+      </label>
+      <div class="world-chip" id="worldChip">World market: —</div>
+      <button id="refresh" class="btn" title="Re-fetch market prices">↻ Refresh prices</button>
+    </div>
+    <div class="status" id="status">Loading…</div>
+  </header>
+
+  <details class="settings" id="settingsPanel">
+    <summary>Settings: prices, fees, mastery, your prices<span id="ovrCount"></span></summary>
+    <div class="settings-grid">
+      <fieldset>
+        <legend>Prices</legend>
+        <label>Buy ingredients at
+          <select data-setting="buyBasis">
+            <option value="min">Lowest listing</option>
+            <option value="median">7-day median</option>
+          </select>
+        </label>
+        <label>Value sales at
+          <select data-setting="sellBasis">
+            <option value="lower">Lower of lowest listing &amp; 7-day median (safe)</option>
+            <option value="min">Lowest listing (like questlog)</option>
+            <option value="median">7-day median</option>
+          </select>
+        </label>
+        <label>Server market fee %
+          <input type="number" min="0" max="50" step="0.5" data-setting="serverFee" data-pct />
+        </label>
+        <label>World market fee %
+          <input type="number" min="0" max="50" step="0.5" data-setting="worldFee" data-pct />
+        </label>
+        <label title="Paid when you list an item, and not refunded if you cancel">Registration (listing) fee %
+          <input type="number" min="0" max="20" step="0.5" data-setting="listingFee" data-pct />
+        </label>
+        <label title="Profit/day assumes you sell this share of an item's estimated daily sales">Your share of daily sales %
+          <input type="number" min="1" max="100" step="5" data-setting="salesShare" data-pct />
+        </label>
+      </fieldset>
+      <fieldset>
+        <legend>Routes</legend>
+        <label class="check"><input type="checkbox" data-setting="buyWorld" /> Buy ingredients on the world market</label>
+        <label class="check"><input type="checkbox" data-setting="sellWorld" /> Sell products on the world market</label>
+        <label class="check" title="Buyers on your server can also buy on the world market, so you can't sell above the world price on your server. The world price isn't capped: buyers there come from every server and can't see yours. When nobody is selling an item on your server, you can list it there at the world price: same price for the buyer, less tax for you (only if the minimum sales setting below is 0, as no listings counts as no sales). A sale price you type in yourself is used as is."><input type="checkbox" data-setting="capAtWorld" /> Price my server listings at the world price when it's lower, or when nobody's selling here</label>
+        <label class="inline" title="Your server is much smaller than the world market. Items that sell fewer than this a day on your server are priced for the world market only. Nothing listed here counts as no sales. Counted in listings, so a stack counts once. 0 turns this off. Needs a world price and 'Sell products on the world market'.">Only sell on my server if it sells at least <input type="number" min="0" step="1" data-setting="minServerSales" /> a day there</label>
+        <label class="check"><input type="checkbox" data-setting="craftIntermediates" /> Craft / morph ingredients when cheaper</label>
+      </fieldset>
+      <fieldset class="wide">
+        <legend>Your prices (saved in this browser, per market)</legend>
+        <div id="ovrList"></div>
+      </fieldset>
+      <fieldset>
+        <legend>Mastery level (Novice 1–50 · Professional 51–100; sets success rates)</legend>
+        <div class="mastery" id="mastery"></div>
+      </fieldset>
+    </div>
+  </details>
+
+  <nav class="tabs">
+    <button class="tab active" data-tab="craft">Crafting profit</button>
+    <button class="tab" data-tab="flip">Market flips</button>
+    <button class="tab" data-tab="supply">Supply requests</button>
+    <button class="tab" data-tab="train">Training</button>
+    <button class="tab" data-tab="gather">Gathering</button>
+  </nav>
+
+  <section id="tab-craft" class="panel">
+    <div class="filters">
+      <input type="search" id="search" placeholder="Search recipes or ingredients…" />
+      <label title="Morphs turn Odyle or a higher-tier material into a material, and can't fail. Their rows compare what the inputs cost with what the result sells for.">Show
+        <select id="kindFilter">
+          <option value="all">Crafts and morphs</option>
+          <option value="craft">Crafts only</option>
+          <option value="morph">Morphs only</option>
+        </select>
+      </label>
+      <div class="chips" id="profChips"></div>
+      <label class="check toggle" title="Work everything out as if a combo never triggers (also for crafted ingredients). What's still profitable doesn't rely on lucky Splendent results. A combo that does trigger is a second craft: usually a bonus, but failing it loses the item."><input type="checkbox" data-setting="noCombos" /> No-combo mode (don't rely on combos)</label>
+      <label class="check"><input type="checkbox" id="onlyCraftable" checked /> Only what I can craft</label>
+      <label class="check"><input type="checkbox" id="hideIncomplete" checked /> Hide recipes with missing prices</label>
+      <label class="check"><input type="checkbox" id="onlyWorldGain" /> Only where the world market helps</label>
+      <label class="check" title="questlog has no success-rate data for some high-end recipes; they're calculated at 100%"><input type="checkbox" id="hideUnknownSr" /> Hide unknown success rates</label>
+      <label class="check" title="Transfer crafts and other recipes whose result can't be traded. Shown with the value of buying the tradable version."><input type="checkbox" id="hideBound" checked /> Hide bound results</label>
+      <label class="inline">Min. sold/day <input type="number" id="minSold" value="0" min="0" step="0.5" /></label>
+      <label class="inline" title="Items that sell fewer than this a day on your server are priced for the world market only, in every tab. Set it to 0 to always consider your server. Also in Settings.">Sell on my server if it sells at least <input type="number" min="0" step="1" data-setting="minServerSales" /> a day there</label>
+    </div>
+    <div class="summary" id="craftSummary"></div>
+    <div class="table-wrap">
+      <table class="grid" id="craftTable">
+        <thead>
+          <tr>
+            <th data-sort="name" class="left">Recipe</th>
+            <th data-sort="profession" class="left">Profession</th>
+            <th data-sort="price" title="The price you'd list one at, before tax. If a combo gives a different item, its price and your chance of getting it per attempt are underneath">Sells for</th>
+            <th data-sort="cost" title="Cheapest total ingredient cost per attempt. Ingredients you craft include the average number of retries">Avg. cost</th>
+            <th data-sort="revenue" title="What an attempt brings in on average after tax, mixing normal results, combos and failures. Not a sale price">Avg. return</th>
+            <th data-sort="profit" title="Average over many attempts: avg. return minus avg. cost. Underneath: what you make or lose on an attempt that succeeds without a combo">Avg. profit</th>
+            <th data-sort="margin" title="Average profit as a share of the cost">Margin</th>
+            <th data-sort="soldPerDay" title="Estimated units sold per day (from 7 days of hourly listing counts) on the market named underneath. If a combo gives a different item, the big number is for whichever of the two brings in most of the money">Sold/day</th>
+            <th data-sort="profitPerDay" title="The most you'd make a day selling up to your share (Settings) of each item's daily sales on each market. Ordinary and combo items are limited separately, so a combo item that rarely sells holds this down">Profit/day</th>
+            <th data-sort="serverProfit" title="Profit if you only use your own server's market (what questlog shows, except that the sale price is capped at the world price when that setting is on)">Server-only profit</th>
+            <th data-sort="gain" title="Extra profit from using the world market">World gain</th>
+            <th class="left">Route</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="tab-flip" class="panel hidden">
+    <div class="filters">
+      <input type="search" id="flipSearch" placeholder="Search items…" />
+      <label>Direction
+        <select id="flipDir">
+          <option value="all">Both</option>
+          <option value="toServer">World → Server</option>
+          <option value="toWorld">Server → World</option>
+        </select>
+      </label>
+      <label>Min. listings at destination
+        <input type="number" id="flipMinListings" value="2" min="0" step="1" />
+      </label>
+      <label>Min. sold/day
+        <input type="number" id="flipMinSold" value="0" min="0" step="0.5" />
+      </label>
+      <label class="check"><input type="checkbox" id="flipProfitable" checked /> Profitable only</label>
+    </div>
+    <p class="hint">Buy on one market, re-list on the other. Profit is after the destination market's sales tax and listing fee. With the world-price setting on (Settings), World → Server flips can't make money, because your server's buyers would buy the cheaper world copy themselves. The world market needs Membership and allows 10 listings a day; the server market has 10 listing slots. Thin markets (few listings) can be one odd listing, so check the 7-day median.</p>
+    <div class="table-wrap">
+      <table class="grid" id="flipTable">
+        <thead>
+          <tr>
+            <th data-sort="name" class="left">Item</th>
+            <th data-sort="serverMin">Server lowest</th>
+            <th data-sort="serverMed">Server 7d median</th>
+            <th data-sort="worldMin">World lowest</th>
+            <th data-sort="worldMed">World 7d median</th>
+            <th class="left">Direction</th>
+            <th data-sort="profit">Profit / unit</th>
+            <th data-sort="margin">Margin</th>
+            <th data-sort="destListings">Dest. listings</th>
+            <th data-sort="soldPerDay" title="Estimated units sold per day (from 7 days of hourly listing counts). The big number is the market you'd sell on; both markets are underneath">Sold/day</th>
+            <th data-sort="profitPerDay" title="Profit per unit × how many you could flip a day: your share of sales where you sell (Settings), but no more than you can buy (what's listed there now, or what sells there a day if that's more)">Profit/day</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="tab-supply" class="panel hidden">
+    <div class="filters">
+      <input type="search" id="supSearch" placeholder="Search requests or items…" />
+      <label>Type
+        <select id="supType">
+          <option value="all">All</option>
+          <option value="tab_01">Emergency (daily)</option>
+          <option value="tab_02">Weekly</option>
+          <option value="tab_03">Regular: Craft</option>
+          <option value="tab_04">Regular: Boss</option>
+        </select>
+      </label>
+      <label class="check"><input type="checkbox" id="supMine" /> Only ones I've ticked</label>
+      <label class="check"><input type="checkbox" id="supHideIncomplete" checked /> Hide ones I can't price</label>
+      <label class="inline" title="Emergency and Weekly requests also pay Enhance Stones. Put what one is worth to you and it's taken off the cost.">Enhance Stone worth <input type="number" data-setting="enhanceStoneValue" min="0" step="1" /> Kinah</label>
+      <button class="btn ghost" id="supClear" type="button">Clear ticks</button>
+    </div>
+    <p class="hint">What each Abyss Supply Request costs to fill, buying the cheapest accepted item on your server or the world market, or crafting it, whichever is cheaper. <b>Kinah per AP</b>: lower is better. The game only offers you a few of these at a time (it doesn't say how it picks them), so tick the ones you have to total them up. Emergency requests reset daily at 05:00 and Weekly ones on Wednesday at 05:00; Regular ones last the season. Players report that market-bought copies of crafted gear are accepted.</p>
+    <div class="summary" id="supSummary"></div>
+    <div class="table-wrap">
+      <table class="grid" id="supTable">
+        <thead>
+          <tr>
+            <th data-sort="mine" title="Requests you've ticked as offered to you">✓</th>
+            <th data-sort="name" class="left">Request</th>
+            <th data-sort="ap" class="left">Rewards</th>
+            <th class="left">Cheapest way to fill it</th>
+            <th data-sort="cost" title="Cheapest accepted item × number required">Cost</th>
+            <th data-sort="serverCost" title="Cost using only your own server's market (and crafting)">Server-only cost</th>
+            <th data-sort="kinahPerAp" title="(Cost − Enhance Stones × their value) ÷ Abyss Points">Kinah per AP</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="tab-train" class="panel hidden">
+    <div class="filters">
+      <div class="chips" id="trainProfs"></div>
+      <label class="inline">From level <input type="number" data-train="from" min="1" max="99" step="1" /></label>
+      <label class="inline">to <input type="number" data-train="to" min="2" max="100" step="1" /></label>
+      <label class="check"><input type="checkbox" data-train="sell" /> Sell what I make</label>
+      <label class="inline" title="Only as many as you could sell in this time are counted: your share of each item's estimated daily sales (Settings), and at most 10 pieces of gear a day per market.">over <input type="number" data-train="sellDays" min="1" max="90" step="1" /> days</label>
+      <label class="check" title="You'll buy hundreds of some ingredients, more than the cheapest listing holds. This uses the lowest listing or the 7-day median, whichever is higher."><input type="checkbox" data-train="bulk" /> Cautious ingredient prices</label>
+      <label class="check"><input type="checkbox" data-train="measuredOnly" /> Only recipes with measured XP</label>
+    </div>
+    <p class="hint">The cheapest way to level a crafting profession at current <span id="trainFaction"></span> and world prices. At each level it crafts whatever costs the least per XP. A failed craft gives 30% of the XP and a combo 130%. Craft one at a time: x10 batches give far less XP for the same materials. Each profession levels separately, and stops at 50 until you pass the promotion test. Each stage lists what to do in order, and changes method when a cheaper one unlocks. <b>Morph</b> means converting a material into another one in the same family, such as Fine Orichalcum Ore into Orichalcum Ore; it can't fail. Steps marked "Uses" need another profession: set your mastery levels in Settings (they start at 100) so the plan only uses what you can do.</p>
+    <div class="summary" id="trainSummary"></div>
+    <div class="table-wrap">
+      <table class="grid" id="trainTable">
+        <thead>
+          <tr>
+            <th>Levels</th>
+            <th class="left">Craft this</th>
+            <th title="Average number of crafts of this recipe, including failures">Crafts</th>
+            <th title="XP for one normal success. 'measured': players recorded it for a recipe of this level and type. 'estimated': worked out from the measured ones.">XP per craft</th>
+            <th>Ingredients</th>
+            <th title="After tax and listing fee, for what you could sell in the time you set">Sold back</th>
+            <th>Net cost</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <details class="train-more" open><summary>Shopping list</summary><div id="trainShop" class="scroll"></div></details>
+    <details class="train-more"><summary id="trainOptTitle">Compare recipes</summary><div id="trainOptions" class="scroll"></div></details>
+    <p class="hint">XP needed per level is from questlog.gg. XP per craft isn't in the game data: it was measured by players (<a href="https://aion2.gaming.tools/guides/crafting" target="_blank" rel="noopener">aion2.gaming.tools</a>, <a href="https://www.inven.co.kr/board/aion2/6444/1624" target="_blank" rel="noopener">Inven</a>), and gaps are estimated from recipes of similar level and type. If the game shows you a different number, type it into the XP box. Assumes a recipe keeps giving full XP after you outlevel it.</p>
+  </section>
+
+  <section id="tab-gather" class="panel hidden">
+    <div class="filters">
+      <label class="inline" title="Successful gathers. The game stops you at 1,000 a day on each server.">Gathers a day <input type="number" data-gather="perDay" min="1" max="1000" step="50" /></label>
+      <label class="inline" title="Successful gathers an hour, including travel. The only session a player has posted came to about 200 an hour on Diamonds. Time yourself for 10 minutes and multiply by 6. You can set a different pace per material in its breakdown.">Gathers an hour <input type="number" data-gather="perHour" min="1" max="2000" step="10" /></label>
+    </div>
+    <p class="hint">What an average gather is worth after tax, if you sell or morph each grade the way that pays most at current <span id="gatherFaction"></span> and world prices. Click a material to see what to do with each grade and where to find it. <b>The odds of each grade aren't published</b>: these come from one session a player posted (238 Diamonds), and are applied to every material. Add your own results below to improve them.</p>
+    <div class="summary" id="gatherSummary"></div>
+    <div class="table-wrap">
+      <table class="grid" id="gatherTable">
+        <thead>
+          <tr>
+            <th data-sort="name" class="left">Material</th>
+            <th data-sort="price" title="The price you'd list one ordinary unit at, before tax">Ordinary one sells for</th>
+            <th data-sort="perGather" title="After tax, averaged over many gathers, including rare Pure and Radiant finds">Avg. per gather</th>
+            <th data-sort="steady" title="The same average without Pure and Radiant finds: closer to what a short session earns">Without rare finds</th>
+            <th data-sort="perHour" title="Average per gather × your gathers an hour">Avg. per hour</th>
+            <th data-sort="perDay" title="Average per gather × your gathers a day">Avg. per day</th>
+            <th data-sort="sold" title="Listings of the ordinary grade sold per day on your server and the world market together. One listing can be a whole stack, so more units than this sell.">Listings sold/day</th>
+            <th data-sort="nodes" title="Nodes on the map in your faction's zones">Nodes</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <details class="train-more" open><summary>Best places to gather</summary>
+      <div class="filters"><label class="inline">Gather <select id="gatherOnly"></select></label></div>
+      <div id="gatherPlaces" class="scroll"></div>
+      <p class="hint">Nodes within <span id="gatherRadius"></span> m of each teleport point. "One pass" is one gather from each of them; most nodes give a few gathers before they disappear for a while. Odyle floats, so you need flight time to reach it.</p>
+    </details>
+    <details class="train-more"><summary>Your gathering skills</summary><div id="gatherSkills" class="scroll"></div></details>
+    <details class="train-more"><summary>Your own results (improves the odds)</summary>
+      <div class="filters" id="gatherCounts"></div>
+      <p class="hint">Count what you get from ore, gems, logs or Odyle. Your numbers are added to the posted session, so they take over as you log more. If you have Appraiser, leave its level at 0 above, because your counts already include it.</p>
+    </details>
+    <p class="hint"><b>Before you farm to sell:</b> since 28 October 2026 gathering needs character level 45 and is limited to 1,000 gathers a day per server, resetting at 08:00 CET. Since 14 October the game also stops some characters from listing gathered materials on the market, based on their gameplay history; NCSoft hasn't said what triggers it. Try listing one item before you put hours in. Sources: <a href="https://senseos.gg/guides/aion-2/essence-extraction/" target="_blank" rel="noopener">SenseOS</a> (rules), <a href="https://aion2vault.com/builds/essence-extraction/" target="_blank" rel="noopener">Aion2Vault</a> (skills), <a href="https://www.inven.co.kr/board/aion2/6444/501" target="_blank" rel="noopener">Inven</a> (odds), questlog.gg (nodes, as of <span id="gatherBuilt"></span>).</p>
+  </section>
+
+  <footer class="foot">
+    Data from <a href="https://questlog.gg/aion-2/en/crafting" target="_blank" rel="noopener">questlog.gg</a>, cached locally. Expected values assume a failed craft loses all ingredients (crafting costs no Kinah). Sold/day is estimated from hourly listing counts: listings that disappear are counted as sold, so it's approximate.
+  </footer>
+
+  <script type="module" src="app.js?v=0d4532c511"></script>
+</body>
+</html>
